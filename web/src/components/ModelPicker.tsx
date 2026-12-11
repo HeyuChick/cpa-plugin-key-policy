@@ -168,8 +168,19 @@ export default function ModelPicker({ initial, onChange }: Props) {
         onChange={(e) => setQuery(e.target.value)}
         style={{ marginBottom: 12 }}
       />
-      <div className="muted" style={{ marginBottom: 8 }}>
-        {t("picker.selected", { count: selected.size })}
+      <div className="kf-field-head" style={{ marginBottom: 8 }}>
+        <div className="muted">
+          {t("picker.selected", { count: selected.size })}
+        </div>
+        {selected.size > 0 && (
+          <button
+            type="button"
+            className="btn sm danger-outline kf-clear-btn"
+            onClick={() => setSelected(new Set())}
+          >
+            {t("picker.clearSelectedAll")}
+          </button>
+        )}
       </div>
       {filtered.map((g) => {
         const groupLabel = g.group ? formatTierLabel(t, g.group) : "";

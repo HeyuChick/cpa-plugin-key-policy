@@ -118,7 +118,20 @@
       "sectionAccess": "Доступ",
       "sectionModels": "Модели и цены"
     },
-    "existingAliases": "Существующие псевдонимы"
+    "existingAliases": "Существующие псевдонимы",
+    "clearSelected": "Очистить всё",
+    "clearSelectedAliasesTitle": "Очистить все выбранные глобальные алиасы",
+    "clearAllModelsTitle": "Очистить все выбранные модели",
+    "priceSummary": "Настроено {{configured}} / {{total}}",
+    "expandPrices": "Развернуть",
+    "collapsePrices": "Свернуть",
+    "syncCpamp": "Синхр. из CPAMP",
+    "syncCpampTitle": "Загрузить цены моделей из CPAMP и заполнить совпавшие модели",
+    "syncCpampLoading": "Синхронизация…",
+    "syncCpampOk": "Синхронизировано {{matched}} / {{total}} цен из CPAMP",
+    "syncCpampPartial": "Синхронизировано {{matched}} / {{total}} цен ({{missed}} не найдено в CPAMP)",
+    "syncCpampNone": "Совпадений в таблице цен CPAMP не найдено (загружено {{catalog}})",
+    "syncCpampFailed": "Ошибка синхронизации цен CPAMP ({{err}})"
   },
   "picker": {
     "title": "Выбор моделей",
@@ -131,6 +144,7 @@
     "selected": "Выбрано моделей: {{count}} · alias = имя модели",
     "selectAll": "Все",
     "clearAll": "Сброс",
+    "clearSelectedAll": "Сбросить всё",
     "tier": {
       "free": "Бесплатный тир",
       "plus": "Plus",

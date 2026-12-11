@@ -118,7 +118,20 @@
       "sectionAccess": "访问",
       "sectionModels": "模型与计价"
     },
-    "existingAliases": "已有别名（快捷引用全局别名）"
+    "existingAliases": "已有别名（快捷引用全局别名）",
+    "clearSelected": "一键清除",
+    "clearSelectedAliasesTitle": "清除所有已选中的全局别名",
+    "clearAllModelsTitle": "清除所有已选择的模型",
+    "priceSummary": "已配置 {{configured}} / {{total}}",
+    "expandPrices": "展开单价",
+    "collapsePrices": "收起单价",
+    "syncCpamp": "从 CPAMP 同步单价",
+    "syncCpampTitle": "从 CPAMP 面板拉取最新模型单价并填充所有匹配模型",
+    "syncCpampLoading": "同步中…",
+    "syncCpampOk": "已同步 {{matched}} / {{total}} 个模型单价",
+    "syncCpampPartial": "已同步 {{matched}} / {{total}} 个模型单价（{{missed}} 个未在 CPAMP 中找到）",
+    "syncCpampNone": "CPAMP 单价表中未匹配到当前已选模型（共加载 {{catalog}} 条）",
+    "syncCpampFailed": "同步失败：无法获取 CPAMP 模型单价（{{err}}）"
   },
   "picker": {
     "title": "选择模型",
@@ -131,6 +144,7 @@
     "selected": "已选 {{count}} 个模型 · 别名自动等于模型名",
     "selectAll": "全选",
     "clearAll": "全清",
+    "clearSelectedAll": "一键清除全部",
     "tier": {
       "free": "免费档",
       "plus": "Plus",

@@ -3,11 +3,16 @@ import {
   parseLiteLLM,
   lookupPrice,
   getPriceTable,
+  parseCPAMPPrices,
+  lookupCPAMPPrice,
+  fetchCPAMPPrices,
   _resetPriceCache,
 } from "./modelPrices";
+import { setSession, clearSession } from "./session";
 
 beforeEach(() => {
   _resetPriceCache();
+  clearSession();
   sessionStorage.clear();
 });
 
@@ -166,5 +171,100 @@ describe("getPriceTable caching", () => {
     expect(a).not.toBeNull();
     expect(b).not.toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("CPAMP model prices", () => {
+  it("parses CPAMP /v0/management/model-prices payload (already USD per 1M)", () => {
+    const table = parseCPAMPPrices({
+      prices: {
+        "GLM-5.3": {
+          prompt: 1.19516,
+          completion: 4.18306,
+          cache: 0.29879,
+          cacheRead: 0.29879,
+          promptConfigured: true,
+          completionConfigured: true,
+          cacheReadConfigured: true,
+        },
+        "gemini-3.8-flash": {
+          prompt: 0.75,
+          completion: 3.75,
+          cache: 0.075,
+        },
+        "codex-auto-review": {
+          prompt: 0,
+          completion: 0,
+          cache: 0,
+          promptConfigured: true,
+        },
+        "empty-unconfigured": {
+          prompt: 0,
+          completion: 0,
+        },
+      },
+    });
+
+    const glm = lookupCPAMPPrice(table, "glm-5.3");
+    expect(glm).toEqual({
+      input_price_per_million: 1.19516,
+      output_price_per_million: 4.18306,
+      cache_read_price_per_million: 0.29879,
+    });
+
+    // Falls back to `cache` when `cacheRead` is absent
+    const gem = lookupCPAMPPrice(table, "gemini-3.8-flash");
+    expect(gem).toEqual({
+      input_price_per_million: 0.75,
+      output_price_per_million: 3.75,
+      cache_read_price_per_million: 0.075,
+    });
+
+    // Configured free models are preserved; unconfigured zero entries are skipped
+    expect(lookupCPAMPPrice(table, "codex-auto-review")).toEqual({
+      input_price_per_million: 0,
+      output_price_per_million: 0,
+      cache_read_price_per_million: 0,
+    });
+    expect(lookupCPAMPPrice(table, "empty-unconfigured")).toBeNull();
+  });
+
+  it("matches prefixed models like cn/glm-5.3 by stripping prefix as fallback", () => {
+    const table = parseCPAMPPrices({
+      prices: {
+        "glm-5.3": { prompt: 1.2, completion: 4.2, cacheRead: 0.3 },
+        "cn/hy4std": { prompt: 0.5, completion: 1.5, cacheRead: 0.1 },
+      },
+    });
+    // Exact prefixed match wins over stripped fallback
+    expect(lookupCPAMPPrice(table, "cn/hy4std")?.input_price_per_million).toBe(0.5);
+    // Prefix-stripped fallback resolves cn/glm-5.3 -> glm-5.3
+    expect(lookupCPAMPPrice(table, "cn/glm-5.3")?.input_price_per_million).toBe(1.2);
+    // Alias fallback resolves when target_model differs
+    expect(lookupCPAMPPrice(table, "custom-upstream", "glm-5.3")?.output_price_per_million).toBe(4.2);
+  });
+
+  it("fetchCPAMPPrices calls /v0/management/model-prices with Bearer token and does not clear session on error", async () => {
+    setSession("https://cpa.example.com", "secret-123");
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          prices: {
+            "gemini-3.8-flash": { prompt: 0.75, completion: 3.75, cacheRead: 0.075 },
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const table = await fetchCPAMPPrices();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://cpa.example.com/v0/management/model-prices",
+      expect.objectContaining({
+        headers: { Authorization: "Bearer secret-123" },
+      }),
+    );
+    expect(lookupCPAMPPrice(table, "gemini-3.8-flash")?.input_price_per_million).toBe(0.75);
   });
 });

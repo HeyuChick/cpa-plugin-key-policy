@@ -178,7 +178,18 @@ export default function ModelPick() {
           {t("picker.done", { count: selected.size })}
         </button>
       </div>
-      <div className="mp-sub">{t("picker.selected", { count: selected.size })}</div>
+      <div className="mp-sub kf-field-head">
+        <span>{t("picker.selected", { count: selected.size })}</span>
+        {selected.size > 0 && (
+          <button
+            type="button"
+            className="btn sm danger-outline kf-clear-btn"
+            onClick={() => setSelected(new Set())}
+          >
+            {t("picker.clearSelectedAll")}
+          </button>
+        )}
+      </div>
       <div className="mp-search">
         <span className="mp-icon">⌕</span>
         <input

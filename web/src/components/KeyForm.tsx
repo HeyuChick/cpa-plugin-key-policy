@@ -1,8 +1,14 @@
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import type { KeyPublic, ModelRule, AliasMapping } from "../types";
 import ModelPicker from "./ModelPicker";
-import { getPriceTable, lookupPrice, type PriceTable } from "../store/modelPrices";
+import {
+  fetchCPAMPPrices,
+  getPriceTable,
+  lookupCPAMPPrice,
+  lookupPrice,
+  type PriceTable,
+} from "../store/modelPrices";
 import { fetchAliases } from "../api/mappings";
 import { formatTierLabel } from "../api/models";
 import { useT } from "../i18n";
@@ -107,6 +113,11 @@ export default function KeyForm({
   const [busy, setBusy] = useState(false);
   const [localErr, setLocalErr] = useState("");
   const [expandedPrice, setExpandedPrice] = useState<Record<string, boolean>>({});
+  // Model unit-price section is collapsible and collapsed by default so long
+  // model lists don't bloat the form.
+  const [pricePanelOpen, setPricePanelOpen] = useState(false);
+  const [cpampSyncing, setCpampSyncing] = useState(false);
+  const [cpampSyncMsg, setCpampSyncMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   // Global alias table (fetched once on mount). Used by the "已有别名" section
   // so the user can quickly include an alias's targets instead of picking
@@ -183,6 +194,145 @@ export default function KeyForm({
       });
     }
   }, [aliasSelected]);
+
+  const selectedAliasCount = useMemo(
+    () => globalAliases.filter((a) => aliasSelected(a)).length,
+    [globalAliases, aliasSelected],
+  );
+
+  // One-click clear for all currently-selected global aliases without wiping
+  // unrelated directly-picked models.
+  const clearSelectedAliases = useCallback(() => {
+    const selectedNames = new Set(
+      globalAliases.filter((a) => aliasSelected(a)).map((a) => a.alias.toLowerCase()),
+    );
+    if (selectedNames.size === 0) return;
+    setModels((prev) => prev.filter((m) => !selectedNames.has(m.alias.toLowerCase())));
+    setPrices((prev) => {
+      const next = { ...prev };
+      for (const a of globalAliases) {
+        if (!selectedNames.has(a.alias.toLowerCase())) continue;
+        for (const tgt of a.targets) {
+          delete next[priceKey({ alias: a.alias, group: tgt.group })];
+        }
+      }
+      return next;
+    });
+  }, [globalAliases, aliasSelected]);
+
+  // One-click clear for all selected allowed models (and their pricing rows).
+  const clearAllModels = useCallback(() => {
+    setModels([]);
+    setPrices({});
+    setCpampSyncMsg(null);
+  }, []);
+
+  const removeModel = useCallback((m: ModelRule) => {
+    const key = priceKey(m);
+    setModels((prev) => prev.filter((x) => priceKey(x) !== key));
+    setPrices((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
+
+  // Deduped pricing rows (one unified row per (group|alias) key).
+  const uniquePriceModels = useMemo(
+    () => models.filter((m, i, arr) => arr.findIndex((x) => priceKey(x) === priceKey(m)) === i),
+    [models],
+  );
+
+  const configuredPriceCount = useMemo(() => {
+    let count = 0;
+    for (const m of uniquePriceModels) {
+      const r = prices[priceKey(m)];
+      if (!r) continue;
+      if (r.billing_mode === "per_call") {
+        if (r.per_call_usd > 0) count++;
+      } else if (
+        r.input_price_per_million > 0 ||
+        r.output_price_per_million > 0 ||
+        r.cache_read_price_per_million > 0
+      ) {
+        count++;
+      }
+    }
+    return count;
+  }, [uniquePriceModels, prices]);
+
+  // Sync token unit prices for all selected models directly from CPAMP's
+  // /v0/management/model-prices endpoint. Preserves billing_mode & per_call_usd.
+  const syncFromCPAMP = useCallback(async () => {
+    if (uniquePriceModels.length === 0) return;
+    setCpampSyncing(true);
+    setCpampSyncMsg(null);
+    try {
+      const table = await fetchCPAMPPrices();
+      const updates: Record<string, {
+        input_price_per_million: number;
+        output_price_per_million: number;
+        cache_read_price_per_million: number;
+      }> = {};
+      for (const m of uniquePriceModels) {
+        const key = priceKey(m);
+        const sameKey = models.filter((x) => priceKey(x) === key);
+        let hit = sameKey.length > 1
+          ? lookupCPAMPPrice(table, m.alias)
+          : lookupCPAMPPrice(table, m.target_model, m.alias);
+        if (!hit && sameKey.length > 1) {
+          for (const x of sameKey) {
+            hit = lookupCPAMPPrice(table, x.target_model, x.alias);
+            if (hit) break;
+          }
+        }
+        if (hit) updates[key] = hit;
+      }
+      const matched = Object.keys(updates).length;
+      if (matched > 0) {
+        setPrices((prev) => {
+          const next = { ...prev };
+          for (const [key, hit] of Object.entries(updates)) {
+            next[key] = {
+              input_price_per_million: hit.input_price_per_million,
+              output_price_per_million: hit.output_price_per_million,
+              cache_read_price_per_million: hit.cache_read_price_per_million,
+              billing_mode: prev[key]?.billing_mode ?? "tokens",
+              per_call_usd: prev[key]?.per_call_usd ?? 0,
+            };
+          }
+          return next;
+        });
+      }
+      const total = uniquePriceModels.length;
+      const missed = total - matched;
+      if (matched === 0) {
+        setCpampSyncMsg({
+          kind: "err",
+          text: t("keyForm.syncCpampNone", { catalog: table.size }),
+        });
+      } else if (missed > 0) {
+        setCpampSyncMsg({
+          kind: "ok",
+          text: t("keyForm.syncCpampPartial", { matched, total, missed }),
+        });
+      } else {
+        setCpampSyncMsg({
+          kind: "ok",
+          text: t("keyForm.syncCpampOk", { matched, total }),
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setCpampSyncMsg({
+        kind: "err",
+        text: t("keyForm.syncCpampFailed", { err: msg }),
+      });
+    } finally {
+      setCpampSyncing(false);
+    }
+  }, [models, uniquePriceModels, t]);
 
   // LiteLLM price hints (community price table). Loaded once on mount, silent
   // failure: if null/inflight, the per-row "recommend" affordance simply isn't
@@ -514,8 +664,127 @@ export default function KeyForm({
     </section>
   );
 
+  // Collapsible model unit-price panel (collapsed by default) with one-click
+  // CPAMP sync. Shared between desktop table layout and mobile accordion cards.
+  const renderPricePanel = (layout: "table" | "mobile") => {
+    if (uniquePriceModels.length === 0) return null;
+    return (
+      <div className="kf-price-panel">
+        <div className="kf-price-head">
+          <button
+            type="button"
+            className="kf-price-toggle"
+            onClick={() => setPricePanelOpen((open) => !open)}
+            aria-expanded={pricePanelOpen}
+          >
+            <span className="kf-price-chevron" aria-hidden="true">{pricePanelOpen ? "▾" : "▸"}</span>
+            <span className="kf-price-title">{t("keyForm.priceLabel")}</span>
+            <span className="kf-price-badge">
+              {t("keyForm.priceSummary", {
+                configured: configuredPriceCount,
+                total: uniquePriceModels.length,
+              })}
+            </span>
+          </button>
+          <div className="kf-price-actions">
+            <button
+              type="button"
+              className="btn sm"
+              disabled={cpampSyncing}
+              onClick={() => void syncFromCPAMP()}
+              title={t("keyForm.syncCpampTitle")}
+            >
+              {cpampSyncing ? t("keyForm.syncCpampLoading") : t("keyForm.syncCpamp")}
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => setPricePanelOpen((open) => !open)}
+            >
+              {pricePanelOpen ? t("keyForm.collapsePrices") : t("keyForm.expandPrices")}
+            </button>
+          </div>
+        </div>
+        {cpampSyncMsg && (
+          <div className={"kf-sync-msg " + cpampSyncMsg.kind}>
+            {cpampSyncMsg.text}
+          </div>
+        )}
+        {pricePanelOpen && (
+          layout === "table" ? (
+            <div className="card table-wrap kf-price-table-wrap" style={{ padding: 0 }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t("keyForm.colAlias")}</th>
+                    <th>{t("keyForm.colProvider")}</th>
+                    <th>{t("keyForm.colGroup")}</th>
+                    <th title={t("keyForm.colBillingModeHint")}>{t("keyForm.colBillingMode")}</th>
+                    <th>{t("keyForm.colInput")}</th>
+                    <th>{t("keyForm.colOutput")}</th>
+                    <th title={t("keyForm.colCacheReadHint")}>{t("keyForm.colCacheRead")}</th>
+                    <th title={t("keyForm.colRecommendHint")}>{t("keyForm.colRecommend")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {uniquePriceModels.map((m) => renderPriceEditor(m, "table"))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="kf-model-list kf-price-mobile-list">
+              {uniquePriceModels.map((m) => {
+                const key = priceKey(m);
+                const row = prices[key];
+                const perCall = row?.billing_mode === "per_call";
+                const open = !!expandedPrice[key];
+                return (
+                  <div key={key} className="kf-model-card">
+                    <button
+                      type="button"
+                      className="kf-model-head"
+                      onClick={() => toggleExpanded(key)}
+                      aria-expanded={open}
+                    >
+                      <div>
+                        <div className="kf-model-alias">{m.alias}</div>
+                        <div className="muted kf-model-meta">
+                          {m.provider}{m.group ? ` · ${formatTierLabel(t, m.group)}` : ""}
+                        </div>
+                        <div className="mono kf-model-target">{m.target_model}</div>
+                      </div>
+                      <span className={"mm-badge" + (perCall ? " per_call" : "")}>
+                        {perCall ? t("keyForm.billingPerCall") : t("keyForm.billingTokens")}
+                      </span>
+                      <span className="kf-chevron">{open ? "▾" : "▸"}</span>
+                    </button>
+                    {open && renderPriceEditor(m, "mobile")}
+                  </div>
+                );
+              })}
+            </div>
+          )
+        )}
+      </div>
+    );
+  };
+
   return (
     <form className="card key-form" onSubmit={submit}>
+      <div className="actions fp-bar">
+        <button className="btn primary" type="submit" disabled={busy}>
+          {busy ? t("keyForm.submitting") : submitLabel}
+        </button>
+        <button className="btn" type="button" onClick={onCancel}>{t("keyForm.cancel")}</button>
+        {dangerLabel && onDanger && (
+          <span className="fp-foot-right">
+            <button type="button" className="btn danger-outline" onClick={onDanger}>{dangerLabel}</button>
+          </span>
+        )}
+      </div>
+
+      {(localErr || error) && <div className="error">{localErr || error}</div>}
+
       <div className="mobile-only kf-sections">
         {section(t("keyForm.mobile.sectionBasic"), (
           <>
@@ -598,6 +867,18 @@ export default function KeyForm({
           <div className="section-label">{t("keyForm.mobile.sectionModels")}</div>
           {globalAliases.length > 0 && (
             <div className="form-row kf-alias-pick" style={{ marginBottom: 12 }}>
+              <div className="kf-field-head">
+                <label>{t("keyForm.existingAliases")}</label>
+                <button
+                  type="button"
+                  className="btn sm danger-outline kf-clear-btn"
+                  disabled={selectedAliasCount === 0}
+                  onClick={clearSelectedAliases}
+                  title={t("keyForm.clearSelectedAliasesTitle")}
+                >
+                  {t("keyForm.clearSelected")}{selectedAliasCount > 0 ? ` (${selectedAliasCount})` : ""}
+                </button>
+              </div>
               <div className="kf-alias-chips">
                 {globalAliases.map((a) => {
                   const on = aliasSelected(a);
@@ -611,15 +892,25 @@ export default function KeyForm({
             </div>
           )}
           <div className="form-row" style={{ marginBottom: 12 }}>
+            <div className="kf-field-head">
+              <label>{t("keyForm.modelsLabel")}</label>
+              <button
+                type="button"
+                className="btn sm danger-outline kf-clear-btn"
+                disabled={models.length === 0}
+                onClick={clearAllModels}
+                title={t("keyForm.clearAllModelsTitle")}
+              >
+                {t("keyForm.clearSelected")}{models.length > 0 ? ` (${models.length})` : ""}
+              </button>
+            </div>
             {pickPath ? (
               <div className="model-chips-box">
                 {models.length === 0 && <span className="mc-empty">{t("keyForm.modelsEmpty")}</span>}
                 {models.map((m) => (
-                  <span key={priceKey(m)} className="mc-chip">
+                  <span key={`${priceKey(m)}|${m.provider}|${m.target_model}`} className="mc-chip">
                     {m.alias}{m.group ? " · " + formatTierLabel(t, m.group) : ""}
-                    <button type="button" className="mc-x" onClick={() => {
-                      setModels((prev) => prev.filter((x) => priceKey(x) !== priceKey(m)));
-                    }} aria-label={t("keyForm.removeModel")}>×</button>
+                    <button type="button" className="mc-x" onClick={() => removeModel(m)} aria-label={t("keyForm.removeModel")}>×</button>
                   </span>
                 ))}
                 <button type="button" className="mc-add" onClick={() => nav(pickPath, { state: { models } })}>
@@ -630,40 +921,7 @@ export default function KeyForm({
               <ModelPicker initial={initial?.models} onChange={handleModelsChange} />
             )}
           </div>
-          {models.length > 0 && (
-            <div className="kf-model-list">
-              {models.map((m) => {
-                const key = priceKey(m);
-                const row = prices[key];
-                const perCall = row?.billing_mode === "per_call";
-                const open = !!expandedPrice[key];
-                return (
-                  <div key={key} className="kf-model-card">
-                    <button
-                      type="button"
-                      className="kf-model-head"
-                      onClick={() => toggleExpanded(key)}
-                      aria-expanded={open}
-                    >
-                      <div>
-                        <div className="kf-model-alias">{m.alias}</div>
-                        <div className="muted kf-model-meta">
-                          {m.provider}{m.group ? ` · ${formatTierLabel(t, m.group)}` : ""}
-                        </div>
-                        <div className="mono kf-model-target">{m.target_model}</div>
-                      </div>
-                      <span className={"mm-badge" + (perCall ? " per_call" : "")}>
-                        {perCall ? t("keyForm.billingPerCall") : t("keyForm.billingTokens")}
-                      </span>
-                      <span className="kf-chevron">{open ? "▾" : "▸"}</span>
-                    </button>
-                    {open && renderPriceEditor(m, "mobile")}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          <p className="muted kf-hint" style={{ marginTop: 8 }}>{t("keyForm.priceLabel")}</p>
+          {renderPricePanel("mobile")}
         </section>
       </div>
 
@@ -757,7 +1015,18 @@ export default function KeyForm({
 
       {globalAliases.length > 0 && (
         <div className="form-row kf-alias-pick">
-          <label>{t("keyForm.existingAliases")}</label>
+          <div className="kf-field-head">
+            <label>{t("keyForm.existingAliases")}</label>
+            <button
+              type="button"
+              className="btn sm danger-outline kf-clear-btn"
+              disabled={selectedAliasCount === 0}
+              onClick={clearSelectedAliases}
+              title={t("keyForm.clearSelectedAliasesTitle")}
+            >
+              {t("keyForm.clearSelected")}{selectedAliasCount > 0 ? ` (${selectedAliasCount})` : ""}
+            </button>
+          </div>
           <div className="kf-alias-chips">
             {globalAliases.map((a) => {
               const on = aliasSelected(a);
@@ -778,16 +1047,25 @@ export default function KeyForm({
       )}
 
       <div className="form-row">
-        <label>{t("keyForm.modelsLabel")}</label>
+        <div className="kf-field-head">
+          <label>{t("keyForm.modelsLabel")}</label>
+          <button
+            type="button"
+            className="btn sm danger-outline kf-clear-btn"
+            disabled={models.length === 0}
+            onClick={clearAllModels}
+            title={t("keyForm.clearAllModelsTitle")}
+          >
+            {t("keyForm.clearSelected")}{models.length > 0 ? ` (${models.length})` : ""}
+          </button>
+        </div>
         {pickPath ? (
           <div className="model-chips-box">
             {models.length === 0 && <span className="mc-empty">{t("keyForm.modelsEmpty")}</span>}
             {models.map((m) => (
-              <span key={priceKey(m)} className="mc-chip">
+              <span key={`${priceKey(m)}|${m.provider}|${m.target_model}`} className="mc-chip">
                 {m.alias}{m.group ? " · " + m.group : ""}
-                <button type="button" className="mc-x" onClick={() => {
-                  setModels((prev) => prev.filter((x) => priceKey(x) !== priceKey(m)));
-                }} aria-label={t("keyForm.removeModel")}>×</button>
+                <button type="button" className="mc-x" onClick={() => removeModel(m)} aria-label={t("keyForm.removeModel")}>×</button>
               </span>
             ))}
             <button type="button" className="mc-add" onClick={() => nav(pickPath, { state: { models } })}>
@@ -799,51 +1077,12 @@ export default function KeyForm({
         )}
       </div>
 
-      {/* Per-alias pricing table. Stamped onto each ModelRule at submit.
-          Each row toggles between token pricing (default) and per-call fixed
-          pricing. Under per_call the three token-price inputs are hidden
-          (values retained but dormant) and a single $/call input is shown. */}
-      {models.length > 0 && (
+      {/* Collapsible per-alias pricing panel (default collapsed) with CPAMP sync. */}
+      {uniquePriceModels.length > 0 && (
         <div className="form-row" style={{ marginTop: 8 }}>
-          <label>{t("keyForm.priceLabel")}</label>
-          <div className="card table-wrap" style={{ padding: 0 }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>{t("keyForm.colAlias")}</th>
-                  <th>{t("keyForm.colProvider")}</th>
-                  <th>{t("keyForm.colGroup")}</th>
-                  <th title={t("keyForm.colBillingModeHint")}>{t("keyForm.colBillingMode")}</th>
-                  <th>{t("keyForm.colInput")}</th>
-                  <th>{t("keyForm.colOutput")}</th>
-                  <th title={t("keyForm.colCacheReadHint")}>{t("keyForm.colCacheRead")}</th>
-                  <th title={t("keyForm.colRecommendHint")}>{t("keyForm.colRecommend")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {/* Per-alias unified pricing: dedupe by priceKey so a
-                    multi-target global alias renders ONE unified price row
-                    (aggregated provider/group show the targets it covers). */}
-                {models.filter((m, i, arr) => arr.findIndex((x) => priceKey(x) === priceKey(m)) === i).map((m) => renderPriceEditor(m, "table"))}
-              </tbody>
-            </table>
-          </div>
+          {renderPricePanel("table")}
         </div>
       )}
-      </div>
-
-      {(localErr || error) && <div className="error">{localErr || error}</div>}
-
-      <div className="actions fp-foot">
-        <button className="btn primary" type="submit" disabled={busy}>
-          {busy ? t("keyForm.submitting") : submitLabel}
-        </button>
-        <button className="btn" type="button" onClick={onCancel}>{t("keyForm.cancel")}</button>
-        {dangerLabel && onDanger && (
-          <span className="fp-foot-right">
-            <button type="button" className="btn danger-outline" onClick={onDanger}>{dangerLabel}</button>
-          </span>
-        )}
       </div>
     </form>
   );

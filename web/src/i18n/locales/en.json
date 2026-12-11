@@ -118,7 +118,20 @@
       "sectionAccess": "Access",
       "sectionModels": "Models & pricing"
     },
-    "existingAliases": "Existing Aliases (quick reference)"
+    "existingAliases": "Existing Aliases (quick reference)",
+    "clearSelected": "Clear all",
+    "clearSelectedAliasesTitle": "Clear all selected global aliases",
+    "clearAllModelsTitle": "Clear all selected models",
+    "priceSummary": "{{configured}} / {{total}} configured",
+    "expandPrices": "Expand",
+    "collapsePrices": "Collapse",
+    "syncCpamp": "Sync from CPAMP",
+    "syncCpampTitle": "Fetch model prices from CPAMP and fill all matching models",
+    "syncCpampLoading": "Syncing…",
+    "syncCpampOk": "Synced {{matched}} / {{total}} model prices from CPAMP",
+    "syncCpampPartial": "Synced {{matched}} / {{total}} model prices ({{missed}} not found in CPAMP)",
+    "syncCpampNone": "No selected models matched CPAMP's price table ({{catalog}} entries loaded)",
+    "syncCpampFailed": "Sync failed: could not load CPAMP model prices ({{err}})"
   },
   "picker": {
     "title": "Select models",
@@ -131,6 +144,7 @@
     "selected": "{{count}} model(s) selected · alias auto = model name",
     "selectAll": "All",
     "clearAll": "Clear",
+    "clearSelectedAll": "Clear all selected",
     "tier": {
       "free": "Free tier",
       "plus": "Plus",

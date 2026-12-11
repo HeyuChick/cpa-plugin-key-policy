@@ -112,7 +112,21 @@
       "sectionLimits": "用量上限",
       "sectionAccess": "存取",
       "sectionModels": "模型與計價"
-    }
+    },
+    "existingAliases": "已有別名（快速引用全局別名）",
+    "clearSelected": "一鍵清除",
+    "clearSelectedAliasesTitle": "清除所有已選中的全局別名",
+    "clearAllModelsTitle": "清除所有已選擇的模型",
+    "priceSummary": "已設定 {{configured}} / {{total}}",
+    "expandPrices": "展開單價",
+    "collapsePrices": "收起單價",
+    "syncCpamp": "從 CPAMP 同步單價",
+    "syncCpampTitle": "從 CPAMP 面板拉取最新模型單價並填入所有匹配模型",
+    "syncCpampLoading": "同步中…",
+    "syncCpampOk": "已同步 {{matched}} / {{total}} 個模型單價",
+    "syncCpampPartial": "已同步 {{matched}} / {{total}} 個模型單價（{{missed}} 個未在 CPAMP 中找到）",
+    "syncCpampNone": "CPAMP 單價表中未匹配到目前所選模型（共載入 {{catalog}} 條）",
+    "syncCpampFailed": "同步失敗：無法取得 CPAMP 模型單價（{{err}}）"
   },
   "picker": {
     "loading": "載入可用模型…",
@@ -122,6 +136,7 @@
     "selected": "已選 {{count}} 個模型 · 別名自動等於模型名",
     "selectAll": "全選",
     "clearAll": "全清",
+    "clearSelectedAll": "一鍵清除全部",
     "tier": {
       "free": "免費檔",
       "plus": "Plus",

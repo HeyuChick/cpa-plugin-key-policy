@@ -459,14 +459,7 @@ td.strong { font-weight: 600; color: var(--text); }
 
   .tabbar--no-usage .tab { flex: 1; }
 
-  /* KeyForm submit row: sticky bottom on mobile so the primary action stays
-     reachable without scrolling past all model rows. */
-  form.card > .actions {
-    position: sticky; bottom: 64px; z-index: 10;
-    background: var(--panel); padding: 12px 0; margin-top: 12px;
-    border-top: 1px solid var(--border);
-  }
-  form.card > .actions .btn.primary { flex: 1; }
+  /* KeyForm submit row: mobile overrides live below desktop .fp-bar rule. */
 
   /* KeyForm pricing table: on mobile, allow horizontal scroll inside the
      card so wide price rows don't overflow the viewport. */
@@ -824,7 +817,25 @@ td.strong { font-weight: 600; color: var(--text); }
 .form-page .fp-idline { font-size: 12px; color: var(--muted); margin-bottom: 12px; font-family: "Courier Prime", ui-monospace, Consolas, monospace; }
 .form-page .fp-idline .fp-name { color: var(--text); margin-left: 8px; }
 .form-page .fp-foot { display: flex; align-items: center; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
-.form-page .fp-foot .fp-foot-right { margin-left: auto; display: flex; gap: 8px; }
+.form-page .fp-foot .fp-foot-right,
+.form-page .fp-bar .fp-foot-right { margin-left: auto; display: flex; gap: 8px; }
+/* Sticky top action bar for KeyForm (desktop). Sits flush beneath the 56px+1px
+ * sticky .topnav so Save/Cancel/Delete stay pinned regardless of model count. */
+.form-page .fp-bar {
+  position: sticky;
+  top: 57px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  margin: -24px -24px 20px;
+  padding: 14px 24px;
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  box-shadow: var(--shadow-sm);
+}
 .form-page .fp-note { font-size: 12px; color: var(--muted); margin-top: 12px; line-height: 1.5; }
 /* Selected-model chips box on the form (replaces inline picker on desktop). */
 .model-chips-box {
@@ -1085,4 +1096,106 @@ td.strong { font-weight: 600; color: var(--text); }
 .kf-alias-chip.selected {
   background: var(--accent-soft); border-color: var(--accent); color: var(--accent);
   font-weight: 600;
+}
+
+/* KeyForm field header row (label on left, one-click clear button on right) */
+.kf-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.kf-field-head label { margin: 0; }
+.kf-clear-btn { padding: 4px 10px; font-size: 12px; }
+
+/* Collapsible model unit-price panel (default collapsed) + CPAMP sync bar */
+.kf-price-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  overflow: hidden;
+}
+.kf-price-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--panel-2);
+  flex-wrap: wrap;
+}
+.kf-price-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.kf-price-toggle:hover { color: var(--accent-2); }
+.kf-price-chevron { color: var(--muted); flex-shrink: 0; width: 12px; text-align: center; }
+.kf-price-title { line-height: 1.35; }
+.kf-price-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--muted-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+.kf-price-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.kf-sync-msg {
+  padding: 8px 14px;
+  font-size: 12px;
+  border-top: 1px solid var(--border);
+}
+.kf-sync-msg.ok {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.kf-sync-msg.err {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.kf-price-table-wrap {
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+}
+.kf-price-mobile-list {
+  padding: 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+@media (max-width: 640px) {
+  .form-page .fp-bar {
+    top: 0;
+    background: var(--bg);
+    padding: 10px 0 12px;
+    margin: 0 0 14px;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .form-page .fp-bar .btn.primary { flex: 1; }
+  .kf-price-head { flex-direction: column; align-items: stretch; }
+  .kf-price-actions { justify-content: flex-end; }
 }

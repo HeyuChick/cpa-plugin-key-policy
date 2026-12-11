@@ -21,8 +21,11 @@
 //   - Silent degradation: if the fetch is in flight or failed, we simply don't
 //     show a recommend button. The form is fully usable without it.
 
+import { getSession } from "./session";
+
 const LITELLM_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
+const CPAMP_PRICES_PATH = "/v0/management/model-prices";
 
 // sessionStorage key + stamped cache envelope. Persists only for the tab's
 // lifetime; window close clears it. Stale after TTL_MS.
@@ -149,6 +152,132 @@ export async function getPriceTable(): Promise<PriceTable | null> {
 export function lookupPrice(table: PriceTable | null, model: string): PriceRow | null {
   if (!table || !model) return null;
   return table.get(model.toLowerCase()) ?? null;
+}
+
+interface CPAMPPriceEntry {
+  prompt?: unknown;
+  completion?: unknown;
+  cacheRead?: unknown;
+  cache?: unknown;
+  promptConfigured?: unknown;
+  completionConfigured?: unknown;
+  cacheReadConfigured?: unknown;
+}
+
+// Parse CPAMP's GET /v0/management/model-prices payload ({ prices: { [model]: { prompt, completion, cacheRead, cache } } }).
+// CPAMP stores unit prices directly in USD per 1M tokens (same unit as KeyForm).
+export function parseCPAMPPrices(raw: unknown): PriceTable {
+  const table: PriceTable = new Map();
+  if (!raw || typeof raw !== "object") return table;
+  const root = raw as Record<string, unknown>;
+  const map =
+    root.prices && typeof root.prices === "object" && !Array.isArray(root.prices)
+      ? (root.prices as Record<string, unknown>)
+      : root;
+
+  for (const [key, value] of Object.entries(map)) {
+    if (!key || !value || typeof value !== "object" || Array.isArray(value)) continue;
+    const e = value as CPAMPPriceEntry;
+    const input = num(e.prompt);
+    const output = num(e.completion);
+    // Prefer cacheRead when explicitly provided as a valid number; fall back to cache.
+    const cacheRead =
+      typeof e.cacheRead === "number" && Number.isFinite(e.cacheRead) && e.cacheRead >= 0
+        ? e.cacheRead
+        : num(e.cache);
+    const configured =
+      e.promptConfigured === true ||
+      e.completionConfigured === true ||
+      e.cacheReadConfigured === true;
+    if (input === 0 && output === 0 && cacheRead === 0 && !configured) continue;
+
+    table.set(key.toLowerCase(), {
+      input_price_per_million: input,
+      output_price_per_million: output,
+      cache_read_price_per_million: cacheRead,
+    });
+  }
+  return table;
+}
+
+// Look up a model in CPAMP's price table. Tries:
+//   1. Exact target_model (case-insensitive)
+//   2. Exact alias (when provided)
+//   3. Stripped prefix after the last "/" on target_model (e.g. "cn/glm-5.3" -> "glm-5.3")
+//   4. Stripped prefix after the last "/" on alias
+export function lookupCPAMPPrice(
+  table: PriceTable | null,
+  targetModel: string,
+  alias?: string,
+): PriceRow | null {
+  if (!table) return null;
+  const candidates: string[] = [];
+  const push = (s?: string) => {
+    const v = (s ?? "").trim().toLowerCase();
+    if (v && !candidates.includes(v)) candidates.push(v);
+  };
+  push(targetModel);
+  push(alias);
+  const stripPrefix = (s?: string) => {
+    const v = (s ?? "").trim();
+    const idx = v.lastIndexOf("/");
+    return idx >= 0 && idx < v.length - 1 ? v.slice(idx + 1) : "";
+  };
+  push(stripPrefix(targetModel));
+  push(stripPrefix(alias));
+
+  for (const key of candidates) {
+    const hit = table.get(key);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+// Fetch live model unit prices from CPAMP's /v0/management/model-prices endpoint.
+// Uses direct fetch (without apiClient's 401/403 clearSession interceptor) so
+// running against plain CPA (which lacks this CPAMP endpoint) never logs out
+// the user. Falls back to window.location.origin when baseUrl points elsewhere.
+export async function fetchCPAMPPrices(): Promise<PriceTable> {
+  const s = getSession();
+  if (!s || !s.baseUrl) {
+    throw new Error("not authenticated");
+  }
+  const bases: string[] = [s.baseUrl.replace(/\/+$/, "")];
+  try {
+    if (typeof window !== "undefined" && window.location?.origin) {
+      const origin = window.location.origin.replace(/\/+$/, "");
+      if (origin && origin !== "null" && !bases.includes(origin)) {
+        bases.push(origin);
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
+  let lastStatus = 0;
+  let lastErr: unknown = null;
+  for (const base of bases) {
+    try {
+      const res = await fetch(`${base}${CPAMP_PRICES_PATH}`, {
+        cache: "no-store",
+        headers: {
+          Authorization: "Bearer " + s.secretKey,
+        },
+      });
+      if (res.ok) {
+        const json: unknown = await res.json();
+        return parseCPAMPPrices(json);
+      }
+      lastStatus = res.status;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  if (lastStatus > 0) {
+    throw new Error(`HTTP ${lastStatus}`);
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("network error");
 }
 
 // Exposed for tests to reset cache state between cases.
